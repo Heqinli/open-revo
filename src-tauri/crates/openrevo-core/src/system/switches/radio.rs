@@ -19,12 +19,53 @@ pub fn record_bluetooth_state(enable: bool) {
     );
 }
 
+fn ensure_radio_access_once() {
+    static RADIO_ACCESS_REQUESTED: std::sync::Once = std::sync::Once::new();
+    RADIO_ACCESS_REQUESTED.call_once(|| {
+        let _ = Radio::RequestAccessAsync().ok().and_then(|op| op.get().ok());
+    });
+}
+
+/// Query both Bluetooth and Wi-Fi radio states in a single WinRT Radio enumeration
+pub fn get_native_radio_states() -> (Option<bool>, Option<bool>) {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
+    ensure_radio_access_once();
+    let radios_op = match Radio::GetRadiosAsync() {
+        Ok(op) => op,
+        Err(_) => return (None, None),
+    };
+    let radios = match radios_op.get() {
+        Ok(r) => r,
+        Err(_) => return (None, None),
+    };
+    let mut bt = None;
+    let mut wifi = None;
+    for radio in radios {
+        if let Ok(kind) = radio.Kind() {
+            if let Ok(state) = radio.State() {
+                let is_on = state == RadioState::On;
+                if kind == RadioKind::Bluetooth {
+                    bt = Some(is_on);
+                } else if kind == RadioKind::WiFi {
+                    wifi = Some(is_on);
+                }
+            }
+        }
+    }
+    (bt, wifi)
+}
+
 /// Query real-time Bluetooth radio status using native WinRT Radio API (0ms, zero PowerShell)
 pub fn get_native_bluetooth_radio_state() -> Option<bool> {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
-    let _ = Radio::RequestAccessAsync().ok().and_then(|op| op.get().ok());
+    ensure_radio_access_once();
     let radios_op = Radio::GetRadiosAsync().ok()?;
     let radios = radios_op.get().ok()?;
     for radio in radios {
@@ -44,7 +85,7 @@ pub fn set_native_bluetooth_radio_state(enable: bool) -> bool {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
-    let _ = Radio::RequestAccessAsync().ok().and_then(|op| op.get().ok());
+    ensure_radio_access_once();
     let target = if enable { RadioState::On } else { RadioState::Off };
     let mut found = false;
     if let Ok(radios_op) = Radio::GetRadiosAsync() {
@@ -90,7 +131,7 @@ pub fn get_wifi_radio_state_native() -> Option<bool> {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
-    let _ = Radio::RequestAccessAsync().ok().and_then(|op| op.get().ok());
+    ensure_radio_access_once();
     let radios_op = Radio::GetRadiosAsync().ok()?;
     let radios = radios_op.get().ok()?;
     for radio in radios {
@@ -110,7 +151,7 @@ pub fn set_wifi_radio_state_native(enable: bool) -> bool {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
-    let _ = Radio::RequestAccessAsync().ok().and_then(|op| op.get().ok());
+    ensure_radio_access_once();
     let target = if enable { RadioState::On } else { RadioState::Off };
     let mut found = false;
     if let Ok(radios_op) = Radio::GetRadiosAsync() {

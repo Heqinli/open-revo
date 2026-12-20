@@ -55,7 +55,7 @@ pub fn start_hardware_state_watcher(
         let mut last_wifi = Some(cfg.wifi_enabled);
         let mut last_fn_lock = Some(cfg.fn_lock_enabled);
         let has_ec_switches = super::has_ec_device_switches();
-        let mut last_cam = Some(super::camera::get_realtime_camera_state(has_ec_switches, cfg.camera_enabled));
+        let mut last_cam = Some(super::camera::get_realtime_camera_state_fast(has_ec_switches, cfg.camera_enabled));
         let mut last_mic = super::audio::get_microphone_state();
         let mut last_ac_line: Option<bool> = None;
         let mut last_dc_line: Option<bool> = None;
@@ -212,93 +212,98 @@ pub fn start_hardware_state_watcher(
                 continue;
             }
 
-            // 1. Watch Bluetooth
-            if let Some(current_bt) = super::radio::get_native_bluetooth_radio_state() {
-                if last_bt != Some(current_bt) {
-                    crate::log_info!("DEVICE_SWITCH", "External Bluetooth state change: {:?} -> {}", last_bt, current_bt);
-                    last_bt = Some(current_bt);
-                    let mut cfg = crate::system::config::load_config();
-                    cfg.bluetooth_enabled = current_bt;
-                    crate::system::config::save_config(&cfg);
-                    crate::system::osd_window::show_device_switch("bluetooth", current_bt);
-                    crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
-                        "action": "sync_state",
-                        "bt_enabled": current_bt
-                    }));
-                    if let Some(ref a) = app {
-                        use tauri::Emitter;
-                        crate::system::osd_window::wake_osd_if_enabled(a);
-                        let _ = a.emit("bluetooth-state-changed", current_bt);
-                        let _ = a.emit_to("main", "bluetooth-state-changed", current_bt);
-                        let _ = a.emit_to("osd", "bluetooth-state-changed", current_bt);
+            // Gate heavy peripheral polling on main window visibility to avoid idle background churn
+            if crate::system::telemetry::is_main_window_visible() {
+                let (current_bt, current_wifi_native) = super::radio::get_native_radio_states();
+
+                // 1. Watch Bluetooth
+                if let Some(current_bt) = current_bt {
+                    if last_bt != Some(current_bt) {
+                        crate::log_info!("DEVICE_SWITCH", "External Bluetooth state change: {:?} -> {}", last_bt, current_bt);
+                        last_bt = Some(current_bt);
+                        let mut cfg = crate::system::config::load_config();
+                        cfg.bluetooth_enabled = current_bt;
+                        crate::system::config::save_config(&cfg);
+                        crate::system::osd_window::show_device_switch("bluetooth", current_bt);
+                        crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
+                            "action": "sync_state",
+                            "bt_enabled": current_bt
+                        }));
+                        if let Some(ref a) = app {
+                            use tauri::Emitter;
+                            crate::system::osd_window::wake_osd_if_enabled(a);
+                            let _ = a.emit("bluetooth-state-changed", current_bt);
+                            let _ = a.emit_to("main", "bluetooth-state-changed", current_bt);
+                            let _ = a.emit_to("osd", "bluetooth-state-changed", current_bt);
+                        }
                     }
                 }
-            }
 
-            // 2. Watch Wi-Fi
-            if let Some(current_wifi) = super::radio::get_realtime_wifi_state() {
-                if last_wifi != Some(current_wifi) {
-                    crate::log_info!("DEVICE_SWITCH", "External Wi-Fi state change: {:?} -> {}", last_wifi, current_wifi);
-                    last_wifi = Some(current_wifi);
-                    let mut cfg = crate::system::config::load_config();
-                    cfg.wifi_enabled = current_wifi;
-                    crate::system::config::save_config(&cfg);
-                    crate::system::osd_window::show_device_switch("wifi", current_wifi);
-                    crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
-                        "action": "sync_state",
-                        "wifi_enabled": current_wifi
-                    }));
-                    if let Some(ref a) = app {
-                        use tauri::Emitter;
-                        crate::system::osd_window::wake_osd_if_enabled(a);
-                        let _ = a.emit("wifi-state-changed", current_wifi);
-                        let _ = a.emit_to("main", "wifi-state-changed", current_wifi);
-                        let _ = a.emit_to("osd", "wifi-state-changed", current_wifi);
+                // 2. Watch Wi-Fi (native WinRT only; no netsh subprocess fallback in background loop)
+                if let Some(current_wifi) = current_wifi_native {
+                    if last_wifi != Some(current_wifi) {
+                        crate::log_info!("DEVICE_SWITCH", "External Wi-Fi state change: {:?} -> {}", last_wifi, current_wifi);
+                        last_wifi = Some(current_wifi);
+                        let mut cfg = crate::system::config::load_config();
+                        cfg.wifi_enabled = current_wifi;
+                        crate::system::config::save_config(&cfg);
+                        crate::system::osd_window::show_device_switch("wifi", current_wifi);
+                        crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
+                            "action": "sync_state",
+                            "wifi_enabled": current_wifi
+                        }));
+                        if let Some(ref a) = app {
+                            use tauri::Emitter;
+                            crate::system::osd_window::wake_osd_if_enabled(a);
+                            let _ = a.emit("wifi-state-changed", current_wifi);
+                            let _ = a.emit_to("main", "wifi-state-changed", current_wifi);
+                            let _ = a.emit_to("osd", "wifi-state-changed", current_wifi);
+                        }
                     }
                 }
-            }
 
-            // 3. Watch Camera
-            let current_cam = super::camera::get_realtime_camera_state(has_ec_switches, true);
-            if last_cam != Some(current_cam) {
-                crate::log_info!("DEVICE_SWITCH", "External Camera state change: {:?} -> {}", last_cam, current_cam);
-                last_cam = Some(current_cam);
-                let mut cfg = crate::system::config::load_config();
-                cfg.camera_enabled = current_cam;
-                crate::system::config::save_config(&cfg);
-                crate::system::osd_window::show_device_switch("camera", current_cam);
-                crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
-                    "action": "sync_state",
-                    "camera_enabled": current_cam
-                }));
-                if let Some(ref a) = app {
-                    use tauri::Emitter;
-                    crate::system::osd_window::wake_osd_if_enabled(a);
-                    let _ = a.emit("camera-state-changed", current_cam);
-                    let _ = a.emit_to("main", "camera-state-changed", current_cam);
-                    let _ = a.emit_to("osd", "camera-state-changed", current_cam);
-                }
-            }
-
-            // 4. Watch Microphone Mute State
-            if let Some(current_mic) = super::audio::get_microphone_state() {
-                if last_mic != Some(current_mic) {
-                    crate::log_info!("DEVICE_SWITCH", "External Microphone state change: {:?} -> {}", last_mic, current_mic);
-                    last_mic = Some(current_mic);
+                // 3. Watch Camera (fast registry/EC check; no pnputil subprocess)
+                let current_cam = super::camera::get_realtime_camera_state_fast(has_ec_switches, true);
+                if last_cam != Some(current_cam) {
+                    crate::log_info!("DEVICE_SWITCH", "External Camera state change: {:?} -> {}", last_cam, current_cam);
+                    last_cam = Some(current_cam);
                     let mut cfg = crate::system::config::load_config();
-                    cfg.mic_enabled = current_mic;
+                    cfg.camera_enabled = current_cam;
                     crate::system::config::save_config(&cfg);
-                    crate::system::osd_window::show_device_switch("mic", current_mic);
+                    crate::system::osd_window::show_device_switch("camera", current_cam);
                     crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
                         "action": "sync_state",
-                        "mic_enabled": current_mic
+                        "camera_enabled": current_cam
                     }));
                     if let Some(ref a) = app {
                         use tauri::Emitter;
                         crate::system::osd_window::wake_osd_if_enabled(a);
-                        let _ = a.emit("mic-state-changed", current_mic);
-                        let _ = a.emit_to("main", "mic-state-changed", current_mic);
-                        let _ = a.emit_to("osd", "mic-state-changed", current_mic);
+                        let _ = a.emit("camera-state-changed", current_cam);
+                        let _ = a.emit_to("main", "camera-state-changed", current_cam);
+                        let _ = a.emit_to("osd", "camera-state-changed", current_cam);
+                    }
+                }
+
+                // 4. Watch Microphone Mute State
+                if let Some(current_mic) = super::audio::get_microphone_state() {
+                    if last_mic != Some(current_mic) {
+                        crate::log_info!("DEVICE_SWITCH", "External Microphone state change: {:?} -> {}", last_mic, current_mic);
+                        last_mic = Some(current_mic);
+                        let mut cfg = crate::system::config::load_config();
+                        cfg.mic_enabled = current_mic;
+                        crate::system::config::save_config(&cfg);
+                        crate::system::osd_window::show_device_switch("mic", current_mic);
+                        crate::system::slint_window::send_slint_ipc_message(serde_json::json!({
+                            "action": "sync_state",
+                            "mic_enabled": current_mic
+                        }));
+                        if let Some(ref a) = app {
+                            use tauri::Emitter;
+                            crate::system::osd_window::wake_osd_if_enabled(a);
+                            let _ = a.emit("mic-state-changed", current_mic);
+                            let _ = a.emit_to("main", "mic-state-changed", current_mic);
+                            let _ = a.emit_to("osd", "mic-state-changed", current_mic);
+                        }
                     }
                 }
             }

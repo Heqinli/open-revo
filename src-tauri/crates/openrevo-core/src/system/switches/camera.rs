@@ -222,3 +222,28 @@ pub fn get_realtime_camera_state(has_ec_switches: bool, fallback: bool) -> bool 
 
     fallback
 }
+
+/// Lightweight real-time Camera state check without spawning pnputil.exe
+pub fn get_realtime_camera_state_fast(has_ec_switches: bool, fallback: bool) -> bool {
+    if let Some(policy_allowed) = read_camera_policy_registry() {
+        if !policy_allowed {
+            return false;
+        }
+    }
+
+    if let Some(consent_allowed) = read_camera_consent_registry() {
+        if !consent_allowed {
+            return false;
+        }
+    }
+
+    if has_ec_switches {
+        if let Some(val) = crate::driver::wmi_ec::wmi_read_ec(crate::driver::wmi_ec::ADDR_CAMERA_CUTOFF) {
+            if (val & crate::driver::wmi_ec::CAMERA_CUTOFF_BITMASK) != 0 {
+                return false;
+            }
+        }
+    }
+
+    fallback
+}

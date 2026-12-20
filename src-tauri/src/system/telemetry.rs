@@ -61,6 +61,11 @@ pub fn set_main_window_visible(visible: bool) {
     }
 }
 
+/// Query whether the main console window is currently visible
+pub fn is_main_window_visible() -> bool {
+    MAIN_WINDOW_VISIBLE.load(Ordering::Relaxed)
+}
+
 static REBOOT_FREEZE: AtomicBool = AtomicBool::new(false);
 
 /// Report system reboot in progress to completely freeze telemetry polling and GPU hardware access
